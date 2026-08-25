@@ -1,5 +1,6 @@
 package com.picsou.adapter;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.picsou.exception.SyncException;
 import com.picsou.port.TradeRepublicPort.TrTokens;
@@ -12,6 +13,7 @@ import reactor.core.publisher.Mono;
 import reactor.netty.DisposableServer;
 import reactor.netty.http.server.HttpServer;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -22,6 +24,58 @@ class TradeRepublicAdapterTest {
     private static final Duration RESPONSE_TIMEOUT = Duration.ofSeconds(2);
 
     private DisposableServer server;
+
+    // --- quotedPrice: bonds quote in percent of nominal, everything else in currency ---
+
+    /** Trimmed from a real compactPortfolioByType payload (Romania 1.75% 2030). */
+    private static final String BOND_POSITION = """
+        {"isin":"XS2364199757","averageBuyIn":"0.8301","netSize":"592.8","status":"ACTIVE",
+         "instrumentType":"bond","name":"juil. 2030",
+         "bondInfo":{"currency":"EUR","maturityDate":"2030-07-13","minNominalAmount":"1000"}}
+        """;
+
+    private static final String FUND_POSITION = """
+        {"isin":"IE00B4K48X80","averageBuyIn":"88.6473","netSize":"12.634783","status":"ACTIVE",
+         "instrumentType":"fund","name":"Core MSCI Europe EUR (Acc)","bondInfo":null}
+        """;
+
+    private JsonNode node(String json) {
+        try {
+            return new ObjectMapper().readTree(json);
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    @Test
+    void quotedPrice_bondPercentageIsBroughtOntoTheAverageBuyInScale() {
+        // TR quotes 90.67 (% of nominal) against an averageBuyIn of 0.8301 (fraction of it).
+        // netSize is the nominal in EUR, so 592.8 * 0.9067 = 537.49 -- not 53,749.
+        BigDecimal price = TradeRepublicAdapter.quotedPrice(node(BOND_POSITION), new BigDecimal("90.67"));
+
+        assertThat(price).isEqualByComparingTo("0.9067");
+        assertThat(price.multiply(new BigDecimal("592.8")))
+            .isEqualByComparingTo("537.49176");
+    }
+
+    @Test
+    void quotedPrice_nonBondIsLeftUntouched() {
+        assertThat(TradeRepublicAdapter.quotedPrice(node(FUND_POSITION), new BigDecimal("92.51")))
+            .isEqualByComparingTo("92.51");
+    }
+
+    @Test
+    void quotedPrice_missingTickerPriceStaysNullSoCallersFallBackToAverageBuyIn() {
+        assertThat(TradeRepublicAdapter.quotedPrice(node(BOND_POSITION), null)).isNull();
+    }
+
+    @Test
+    void quotedPrice_positionWithoutAnInstrumentTypeIsTreatedAsQuotedInCurrency() {
+        // Legacy compactPortfolio payloads carry no instrumentType at all.
+        assertThat(TradeRepublicAdapter.quotedPrice(
+                node("{\"isin\":\"FR0000053225\",\"netSize\":\"4.0\"}"), new BigDecimal("12.9")))
+            .isEqualByComparingTo("12.9");
+    }
 
     @Test
     void productionConstructorIsExplicitSpringInjectionPoint() throws NoSuchMethodException {

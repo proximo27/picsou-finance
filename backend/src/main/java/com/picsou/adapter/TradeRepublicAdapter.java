@@ -57,6 +57,33 @@ public class TradeRepublicAdapter implements TradeRepublicPort {
     private static final int    WS_VERSION = 31;
     private static final Duration DEFAULT_REFRESH_TIMEOUT = Duration.ofSeconds(15);
 
+    /** {@code instrumentType} of a bond position in compactPortfolioByType. */
+    private static final String INSTRUMENT_TYPE_BOND = "bond";
+
+    /**
+     * The ticker price on the same scale as the position's {@code averageBuyIn}.
+     *
+     * <p>Bonds are the one instrument where the two disagree. TR quotes a bond as a
+     * percentage of nominal (90.67) but reports {@code averageBuyIn} as a fraction of
+     * it (0.8301), and {@code netSize} is the nominal amount in currency, not a share
+     * count. Multiplying the quoted percentage by the nominal therefore overstates the
+     * line a hundredfold — a 537 EUR holding was valued at 53,749 EUR, reported as a
+     * +10,822% gain against a cost basis that was computed on the right scale.
+     *
+     * <p>Every other instrument type quotes in currency per share, so it is returned
+     * untouched. Returns null when no ticker price arrived, which is what tells the
+     * callers to fall back to {@code averageBuyIn}.
+     */
+    static BigDecimal quotedPrice(JsonNode position, BigDecimal tickerPrice) {
+        if (tickerPrice == null) {
+            return null;
+        }
+        if (INSTRUMENT_TYPE_BOND.equals(position.path("instrumentType").asText(""))) {
+            return tickerPrice.movePointLeft(2);
+        }
+        return tickerPrice;
+    }
+
     private record SecAccount(
         String wrapper,
         String accountNumber,
@@ -445,7 +472,7 @@ public class TradeRepublicAdapter implements TradeRepublicPort {
                 String isin = entry.getKey();
                 JsonNode pos = entry.getValue();
                 BigDecimal size = new BigDecimal(pos.path("netSize").asText("0"));
-                BigDecimal price = tickerPrices.get(isin);
+                BigDecimal price = quotedPrice(pos, tickerPrices.get(isin));
 
                 if (size.compareTo(BigDecimal.ZERO) <= 0) continue;
 
@@ -475,7 +502,8 @@ public class TradeRepublicAdapter implements TradeRepublicPort {
                 if (size.compareTo(BigDecimal.ZERO) <= 0) continue;
 
                 BigDecimal averageBuyIn = new BigDecimal(pos.path("averageBuyIn").asText("0"));
-                BigDecimal currentPrice = tickerPrices.getOrDefault(isin, averageBuyIn);
+                BigDecimal quoted = quotedPrice(pos, tickerPrices.get(isin));
+                BigDecimal currentPrice = quoted != null ? quoted : averageBuyIn;
 
                 positions.add(new TradeRepublicPort.TrPosition(isin, size, averageBuyIn, currentPrice));
             }

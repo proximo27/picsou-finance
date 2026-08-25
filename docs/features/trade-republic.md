@@ -190,7 +190,18 @@ Without rule 2, Playwright installs to `/root/.cache/ms-playwright/`, which the 
 
 Both compose files (`docker-compose.yml` at repo root and `docker/docker-compose.yml`) reference `services/tr-auth/Dockerfile`, so a fix here applies to both.
 
-## Gotchas / Pitfalls
+## Gotchas
+
+- **Bonds quote in percent of nominal, and nothing else does.** A bond position
+  reports `instrumentType: "bond"`, an `averageBuyIn` that is a *fraction* of
+  nominal (`0.8301`), and a `netSize` that is the nominal amount in currency
+  (`592.8`) rather than a share count. The ticker, however, quotes the *percentage*
+  (`90.67`). Multiplying the quote by the nominal overstated the line a
+  hundredfold — 537 EUR shown as 53,749 EUR, a +10,822% gain against a cost basis
+  computed on the correct scale. `TradeRepublicAdapter.quotedPrice` divides the
+  quote by 100 for bonds only; every other type quotes in currency per share.
+  `bondInfo` carries the rest (coupon, maturity, issuer, accrued interest) and is
+  `null` on every non-bond position. / Pitfalls
 
 - **tr-auth must be running**: The Python sidecar must be accessible at `app.tr-auth.url` (default `http://tr-auth:8001`). If it is down, auth calls will timeout after 60 seconds.
 - **Local Maven dev uses localhost**: `application-dev.yml` overrides `app.tr-auth.url` to `http://127.0.0.1:8001` because `tr-auth` is a Docker-internal DNS name. When running the backend with `mvn spring-boot:run`, start the sidecar separately on port 8001.

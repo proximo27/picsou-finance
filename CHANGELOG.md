@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Trade Republic bond positions are no longer valued a hundred times too high.**
+  TR quotes a bond as a percentage of nominal while reporting its `averageBuyIn`
+  as a fraction of it, and `netSize` is the nominal amount rather than a share
+  count. Multiplying the quote by the nominal turned a 537 EUR holding into
+  53,749 EUR and reported a +10,822% gain. Bond quotes are now brought onto the
+  same scale as the cost basis; other instrument types are untouched.
+
 ### Added
 
 - **The French regulated passbooks each get their own account type.** Livret A,
