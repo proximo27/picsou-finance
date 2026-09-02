@@ -99,31 +99,28 @@ public class ManualTransactionService {
         recomputeDerivedState(account);
     }
 
-    /**
-     * Recomputes derived state after a manual transaction is added, edited, or deleted.
-     * Investment accounts always recompute holdings. For other account types, the cash
-     * balance and snapshot history are only rebuilt for manual accounts — synced accounts
-     * (bank/TR/wallet/exchange) own their balance & snapshot history via provider sync,
-     * and rebuilding from manual transactions would overwrite the balance and delete the
-     * provider-written snapshots.
-     */
     private void recomputeDerivedState(Account account) {
+        if (!account.isManual()) {
+            return;
+        }
+
         if (account.getType().isInvestment()) {
             holdingComputeService.recomputeHoldings(account);
-        } else if (account.isManual()) {
+        } else {
             recomputeCashBalance(account);
             finaryPersistenceHelper.reconstructSnapshotsFromDb(account);
         }
     }
 
     /**
-     * Normalizes the instrument fields of a BUY/SELL transaction by delegating to
-     * {@link InstrumentFieldResolver}. No-op for cash transactions (they carry no ticker),
-     * preserving the caller's description.
+     * Normalizes the instrument fields of a transaction carrying a ticker or ISIN by
+     * delegating to {@link InstrumentFieldResolver}. No-op for cash transactions with no
+     * ticker, preserving the caller's description. Instrument descriptions stay language-neutral;
+     * {@code txType} in the API response lets the frontend render a localized fallback label.
      */
     private void applyInstrumentFields(Transaction tx, TransactionRequest req) {
         InstrumentFieldResolver.ResolvedInstrument resolved =
-            instrumentFieldResolver.resolve(req.ticker(), req.name(), tx.getTxType());
+            instrumentFieldResolver.resolve(req.ticker(), req.name());
         if (resolved == null) {
             return; // cash transaction — leave description/ticker/name as-is
         }
